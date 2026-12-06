@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GUARD | Evacuation System</title>
+<style>
+:root {
+  --yellow:#FFD600;
+  --black:#151515;
+  --dark:#222;
+  --gray:#777;
+  --light:#f3f3f3;
+  --green:#16a05d;
+  --red:#d92d2d;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:var(--light);color:var(--black)}
+header{background:var(--black);color:white;padding:22px 35px;border-bottom:6px solid var(--yellow)}
+header h1{margin:0;color:var(--yellow);font-size:30px;letter-spacing:2px}
+header p{margin:6px 0 0;color:#ccc}
+.container{max-width:1400px;margin:auto;padding:22px}
+.layout{display:grid;grid-template-columns:300px 1fr;gap:20px}
+.panel{background:white;padding:20px;border-radius:10px;border:1px solid #ddd;box-shadow:0 3px 10px #0000000b}
+h2{font-size:19px;margin-top:0;border-left:5px solid var(--yellow);padding-left:10px}
+label{display:block;font-size:13px;font-weight:bold;margin:15px 0 6px}
+select,input{width:100%;padding:11px;border:1px solid #ccc;border-radius:6px;background:white}
+button{width:100%;padding:12px;border:none;border-radius:6px;font-weight:bold;cursor:pointer;margin-top:12px}
+.primary{background:var(--yellow);color:var(--black)}
+.secondary{background:var(--black);color:white}
+button:hover{opacity:.85}
+.hazards{display:grid;gap:8px}
+.hazards label{display:flex;align-items:center;gap:8px;border:1px solid #ddd;border-radius:5px;padding:8px;margin:0}
+.hazards select{width:145px;padding:6px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.metric{background:var(--black);color:white;padding:16px;border-radius:8px;border-bottom:4px solid var(--yellow)}
+.metric small{color:#ccc;display:block}
+.metric strong{color:var(--yellow);font-size:23px;display:block;margin-top:7px}
+#building{width:100%;overflow-x:auto}
+svg{width:100%;min-width:650px;display:block}
+.floor{fill:#f5f5f5;stroke:#333;stroke-width:2}
+.classroom{fill:white;stroke:#777;stroke-width:1.5}
+.classroom.selected{fill:var(--yellow);stroke:#111;stroke-width:3}
+.stair{fill:#ddd;stroke:#333;stroke-width:2}
+.exit{fill:#dff5e8;stroke:var(--green);stroke-width:2}
+.node-text{font-size:13px;font-weight:bold;text-anchor:middle;dominant-baseline:middle;fill:#111}
+.floor-label{font-size:14px;font-weight:bold;fill:#111}
+.route-line{stroke:var(--yellow);stroke-width:8;stroke-linecap:round;fill:none;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #000)}
+.blocked-line{stroke:var(--red);stroke-width:5;stroke-dasharray:8 5;fill:none}
+.normal-line{stroke:#aaa;stroke-width:3;fill:none}
+.step{padding:10px;background:white;border-radius:6px;border-left:5px solid var(--yellow);margin-top:8px}
+.step b{display:block}
+.legend{display:flex;flex-wrap:wrap;gap:15px;font-size:12px;margin-top:12px}
+.legend span{display:flex;align-items:center;gap:5px}
+.symbol{width:13px;height:13px;border-radius:3px;display:inline-block}
+.status{padding:10px;background:#fff6ce;border-radius:6px;margin-bottom:12px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:450px){.metrics{grid-template-columns:1fr 1fr}header{padding:18px}}
+</style>
+</head>
+<body>
+
+<header>
+<h1>GUARD</h1>
+<p>Graph-based Unified Adaptive Routing with Dynamic Optimization</p>
+</header>
+
+<div class="container">
+<div class="layout">
+
+<aside class="panel">
+<h2>Simulation Controls</h2>
+
+<label>Starting Classroom</label>
+<select id="room">
+<optgroup label="Fourth Floor">
+<option>AL4</option><option>AM4</option><option>AR4</option>
+</optgroup>
+<optgroup label="Third Floor">
+<option>AL3</option><option>AM3</option><option>AR3</option>
+</optgroup>
+<optgroup label="Second Floor">
+<option>AL2</option><option>AM2</option><option>AR2</option>
+</optgroup>
+<optgroup label="First Floor">
+<option>AL1</option><option>AM1</option><option>AR1</option>
+</optgroup>
+</select>
+
+<label>Number of Students</label>
+<input type="number" id="students" value="46" min="1">
+
+<h3>Stairway Hazards</h3>
+<p style="font-size:12px;color:#777">Select a hazard to block a stairway segment.</p>
+<div class="hazards" id="hazards"></div>
+
+<button class="primary" onclick="calculate()">FIND LOWEST-COST PATH</button>
+<button class="secondary" onclick="clearHazards()">CLEAR HAZARDS</button>
+</aside>
+
+<section>
+<div class="metrics">
+<div class="metric"><small>Distance</small><strong id="distance">—</strong></div>
+<div class="metric"><small>Evacuation Time</small><strong id="time">—</strong></div>
+<div class="metric"><small>Path Cost</small><strong id="cost">—</strong></div>
+<div class="metric"><small>Students</small><strong id="count">—</strong></div>
+</div>
+
+<div class="panel">
+<h2>Four-Storey Building Map</h2>
+<div id="building">
+<svg id="map" viewBox="0 0 850 650" aria-label="Four-storey school building evacuation map"></svg>
+</div>
+<div class="legend">
+<span><i class="symbol" style="background:#ffd600"></i>Selected route</span>
+<span><i class="symbol" style="background:#d92d2d"></i>Blocked path</span>
+<span><i class="symbol" style="background:#aaa"></i>Available path</span>
+<span><i class="symbol" style="background:#dff5e8"></i>Exit</span>
+</div>
+</div>
+
+<div class="panel" style="margin-top:18px">
+<h2>Evacuation Directions</h2>
+<div id="status" class="status">Select a classroom and calculate a route.</div>
+<div id="directions"></div>
+</div>
+</section>
+</div>
+</div>
+
+<script>
+// =================================
+// GUARD PARAMETERS
+// =================================
+const ALPHA=0.23;
+const BETA=0.24;
+const GAMMA=0.23;
+const SIGMA=0.30;
+
+const SPEED=0.5;
+const MAX_DISTANCE=131.3;
+const MAX_TIME=MAX_DISTANCE/SPEED;
+
+const STUDENTS={
+ AL4:46,AM4:50,AR4:51,
+ AL3:41,AM3:49,AR3:34,
+ AL2:40,AM2:42,AR2:51,
+ AL1:40,AM1:45,AR1:0
+};
+
+const STAIR_EDGES=[
+ "RS4-RS3","RS3-RS2","RS2-RS1",
+ "LS4-LS3","LS3-LS2","LS2-LS1"
+];
+
+const HAZARD_TYPES=["Fire","Structural Damage","Blockage"];
+const $=id=>document.getElementById(id);
+
+// =================================
+// HAZARD CONTROLS
+// =================================
+function initializeHazards(){
+ const container=$("hazards");
+ STAIR_EDGES.forEach(edge=>{
+  const label=document.createElement("label");
+  label.innerHTML=`
+   <span style="flex:1">${edge}</span>
+   <select id="${edge}">
+    <option value="">Clear</option>
+    ${HAZARD_TYPES.map(h=>`<option value="${h}">${h}</option>`).join("")}
+   </select>`;
+  container.appendChild(label);
+ });
+}
+
+function getHazards(){
+ const result={};
+ STAIR_EDGES.forEach(edge=>{
+  const value=$(edge).value;
+  if(value)result[edge]=value;
+ });
+ return result;
+}
+
+function clearHazards(){
+ STAIR_EDGES.forEach(edge=>{$(edge).value=""});
+ calculate();
+}
+
+// =================================
+// COST FUNCTION
+// =================================
+function edgeCost(distance,students,stair=false){
+ const time=distance/SPEED;
+ const congestion=Math.min(students/(stair?20:120),1);
+ const d=Math.min(distance/MAX_DISTANCE,1);
+ const t=Math.min(time/MAX_TIME,1);
+ return ALPHA*d+BETA*t+GAMMA*congestion;
+}
+
+// =================================
+// GRAPH CREATION
+// =================================
+function createGraph(room,students,hazardMap){
+ const floor=Number(room.slice(-1));
+ const edges=[];
+
+ if(floor===1){
+  edges.push({from:room,to:"OB",distance:10,stair:false});
+ }else{
+  const prefix=room.slice(0,2);
+  let options;
+
+  if(prefix==="AL"){
+   options=[["LS",3.6],["RS",26.4]];
+  }else if(prefix==="AM"){
+   options=[["RS",12.5],["LS",12.6]];
+  }else{
+   options=[["RS",3.5],["LS",26.4]];
+  }
+
+  options.forEach(([stair,distance])=>{
+   edges.push({from:room,to:stair+floor,distance,stair:false});
+  });
+
+  // Hallway connections between stairwells.
+  for(let f=2;f<=floor;f++){
+   edges.push({from:`LS${f}`,to:`RS${f}`,distance:25.1,stair:false});
+   edges.push({from:`RS${f}`,to:`LS${f}`,distance:25.1,stair:false});
+  }
+
+  // Downward stairwell connections.
+  ["LS","RS"].forEach(stair=>{
+   for(let f=floor;f>1;f--){
+    const key=`${stair}${f}-${stair}${f-1}`;
+    if(!hazardMap[key]){
+     edges.push({
+      from:`${stair}${f}`,
+      to:`${stair}${f-1}`,
+      distance:8,
+      stair:true
+     });
+    }
+   }
+  });
+
+  edges.push({from:"RS1",to:"OB",distance:3.5,stair:false});
+  edges.push({from:"LS1",to:"OB",distance:3.4,stair:false});
+ }
+
+ edges.push({from:"OB",to:"Gate",distance:42,stair:false});
+ return edges;
+}
+
+// =================================
+// DIJKSTRA LOWEST-COST PATH
+// =================================
+function dijkstra(room,students,hazardMap){
+ const edges=createGraph(room,students,hazardMap);
+ const adjacency=new Map();
+
+ function addNode(node){
+  if(!adjacency.has(node))adjacency.set(node,[]);
+ }
+
+ edges.forEach(edge=>{
+  addNode(edge.from);
+  addNode(edge.to);
+  adjacency.get(edge.from).push(edge);
+ });
+
+ addNode(room);
+ addNode("Gate");
+
+ const distances=new Map();
+ const previous=new Map();
+ const visited=new Set();
+
+ adjacency.forEach((_,node)=>distances.set(node,Infinity));
+ distances.set(room,0);
+
+ while(true){
+  let current=null;
+  let bestDistance=Infinity;
+
+  distances.forEach((distance,node)=>{
+   if(!visited.has(node)&&distance<bestDistance){
+    bestDistance=distance;
+    current=node;
+   }
+  });
+
+  if(current===null||current==="Gate")break;
+  visited.add(current);
+
+  const outgoingEdges=adjacency.get(current)||[];
+
+  outgoingEdges.forEach(edge=>{
+   if(visited.has(edge.to))return;
+
+   const weight=edgeCost(edge.distance,students,Boolean(edge.stair));
+   const newCost=distances.get(current)+weight;
+
+   if(newCost<distances.get(edge.to)){
+    distances.set(edge.to,newCost);
+    previous.set(edge.to,{node:current,edge});
+   }
+  });
+ }
+
+ const finalCost=distances.get("Gate");
+ if(!Number.isFinite(finalCost))return null;
+
+ const path=[];
+ let current="Gate";
+
+ while(current!==room){
+  const step=previous.get(current);
+  if(!step)return null;
+  path.unshift(step.edge);
+  current=step.node;
+ }
+
+ return {path,cost:finalCost};
+}
+
+// =================================
+// BUILDING MAP
+// =================================
+function drawBuilding(room,result,hazardMap){
+ const svg=$("map");
+ const positions={};
+ const floorY={4:90,3:205,2:320,1:435};
+
+ for(let f=1;f<=4;f++){
+  positions["AL"+f]=[220,floorY[f]];
+  positions["AM"+f]=[390,floorY[f]];
+  positions["AR"+f]=[560,floorY[f]];
+  positions["LS"+f]=[80,floorY[f]];
+  positions["RS"+f]=[700,floorY[f]];
+ }
+
+ positions.OB=[390,535];
+ positions.Gate=[390,605];
+
+ const route=result?result.path:[];
+ const routeEdges=new Set(route.map(e=>e.from+"|"+e.to));
+ const routeNodes=new Set();
+
+ route.forEach(e=>{
+  routeNodes.add(e.from);
+  routeNodes.add(e.to);
+ });
+
+ let output=`
+ <defs>
+ <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+ <path d="M0 0 L0 6 L8 3Z" fill="#FFD600"/>
+ </marker>
+ </defs>`;
+
+ for(let f=4;f>=1;f--){
+  const y=floorY[f];
+  output+=`
+  <rect class="floor" x="125" y="${y-48}" width="500" height="96" rx="7"/>
+  <text class="floor-label" x="132" y="${y-33}">FLOOR ${f}</text>`;
+ }
+
+ // Classroom-to-stairwell connections.
+ for(let f=2;f<=4;f++){
+  ["AL","AM","AR"].forEach(prefix=>{
+   const roomName=prefix+f;
+   const stair=prefix==="AL"?"LS":"RS";
+   const alternatives=[stair+f,(stair==="LS"?"RS":"LS")+f];
+
+   alternatives.forEach(target=>{
+    const isRoute=routeEdges.has(roomName+"|"+target);
+    output+=drawLine(roomName,target,isRoute?"route-line":"normal-line",isRoute);
+   });
+  });
+ }
+
+ // Hallway connections between stairwells.
+ for(let f=2;f<=4;f++){
+  const y=floorY[f]+34;
+  const leftToRight=routeEdges.has(LS${f}|RS${f});
+  const rightToLeft=routeEdges.has(RS${f}|LS${f});
+  const isRoute=leftToRight||rightToLeft;
+
+  output+=`
+  <path d="M 80 ${floorY[f]+18} L 80 ${y} L 700 ${y} L 700 ${floorY[f]+18}"
+   class="${isRoute?"route-line":"normal-line"}"
+   ${isRoute?'marker-end="url(#arrow)"':""}/>
+  `;
+ }
+
+ // Stairwell connections.
+ ["LS","RS"].forEach(stair=>{
+  for(let f=4;f>1;f--){
+   const from=stair+f;
+   const to=stair+(f-1);
+   const key=`${from}-${to}`;
+
+   if(hazardMap[key]){
+    output+=drawLine(from,to,"blocked-line",false);
+    output+=`
+    <text x="${positions[from][0]}"
+     y="${(positions[from][1]+positions[to][1])/2}"
+     text-anchor="middle" fill="#d92d2d"
+     font-size="12" font-weight="bold">X</text>`;
+   }else{
+    const isRoute=routeEdges.has(from+"|"+to);
+    output+=drawLine(from,to,isRoute?"route-line":"normal-line",isRoute);
+   }
+  }
+ });
+
+ // Ground-level connections.
+ ["LS1","RS1"].forEach(node=>{
+  const isRoute=routeEdges.has(node+"|OB");
+  output+=drawLine(node,"OB",isRoute?"route-line":"normal-line",isRoute);
+ });
+
+ output+=drawLine("OB","Gate",routeEdges.has("OB|Gate")?"route-line":"normal-line",routeEdges.has("OB|Gate"));
+
+ // All classrooms, including AR1, are displayed.
+ for(let f=1;f<=4;f++){
+  ["AL","AM","AR"].forEach(prefix=>{
+   const name=prefix+f;
+   const [x,y]=positions[name];
+   const selected=name===room;
+
+   output+=`
+   <rect x="${x-34}" y="${y-17}" width="68" height="34"
+    rx="5" class="classroom ${selected?"selected":""}"/>
+   <text x="${x}" y="${y}" class="node-text">${name}</text>`;
+  });
+ }
+
+ // Stairwells.
+ ["LS","RS"].forEach(stair=>{
+  for(let f=1;f<=4;f++){
+   const name=stair+f;
+   const [x,y]=positions[name];
+   const selected=routeNodes.has(name);
+
+   output+=`
+   <rect x="${x-30}" y="${y-18}" width="60" height="36"
+    rx="5" class="stair"
+    stroke="${selected?"#d09f00":"#333"}"
+    stroke-width="${selected?4:2}"/>
+   <text x="${x}" y="${y}" class="node-text">${name}</text>`;
+  }
+ });
+
+ // Outdoor area and exit gate.
+ ["OB","Gate"].forEach(name=>{
+  const [x,y]=positions[name];
+  output+=`
+  <rect x="${x-75}" y="${y-20}" width="150" height="40"
+   rx="6" class="exit"/>
+  <text x="${x}" y="${y}" class="node-text">
+   ${name==="OB"?"OUTDOOR AREA":"EXIT GATE"}
+  </text>`;
+ });
+
+ output+=`
+ <text x="80" y="35" text-anchor="middle" font-size="13" font-weight="bold">LEFT STAIRWELL</text>
+ <text x="700" y="35" text-anchor="middle" font-size="13" font-weight="bold">RIGHT STAIRWELL</text>`;
+
+ svg.innerHTML=output;
+}
+
+// =================================
+// DRAW CONNECTION
+// =================================
+function drawLine(from,to,css,isRoute){
+ const positions=getPositions();
+ const a=positions[from];
+ const b=positions[to];
+ if(!a||!b)return "";
+
+ return `
+ <line x1="${a[0]}" y1="${a[1]}"
+  x2="${b[0]}" y2="${b[1]}"
+  class="${css}"
+  ${isRoute?'marker-end="url(#arrow)"':""}/>
+ `;
+}
+
+// =================================
+// POSITION DATA
+// =================================
+function getPositions(){
+ const positions={};
+ const floorY={4:90,3:205,2:320,1:435};
+
+ for(let f=1;f<=4;f++){
+  positions["AL"+f]=[220,floorY[f]];
+  positions["AM"+f]=[390,floorY[f]];
+  positions["AR"+f]=[560,floorY[f]];
+  positions["LS"+f]=[80,floorY[f]];
+  positions["RS"+f]=[700,floorY[f]];
+ }
+
+ positions.OB=[390,535];
+ positions.Gate=[390,605];
+ return positions;
+}
+
+// =================================
+// EVACUATION DIRECTIONS
+// =================================
+function makeDirections(room,result){
+ const directions=$("directions");
+
+ if(!result){
+  directions.innerHTML="";
+  return;
+ }
+
+ let html=`
+ <div class="step">
+ <b>START: ${room}</b>
+ Begin evacuation from the selected classroom.
+ </div>`;
+
+ result.path.forEach((edge,index)=>{
+  let instruction="Proceed to the next connected location.";
+
+  if(edge.from===room){
+   instruction=`Proceed from ${room} to ${
+    edge.to.startsWith("LS")?"Left Stairwell":"Right Stairwell"
+   }.`;
+  }else if(
+   (edge.from.startsWith("LS")&&edge.to.startsWith("RS"))||
+   (edge.from.startsWith("RS")&&edge.to.startsWith("LS"))
+  ){
+   instruction=`Use the Floor ${edge.from.slice(-1)} hallway to transfer from the ${
+    edge.from.startsWith("LS")?"Left":"Right"
+   } Stairwell to the ${
+    edge.to.startsWith("LS")?"Left":"Right"
+   } Stairwell.`;
+  }else if(edge.from.startsWith("LS")||edge.from.startsWith("RS")){
+   instruction=`Descend from Floor ${edge.from.slice(-1)} to Floor ${edge.to.slice(-1)} using the ${
+    edge.from.startsWith("LS")?"Left":"Right"
+   } Stairwell.`;
+  }else if(edge.to==="OB"){
+   instruction="Exit the stairwell onto the ground floor and proceed to the outdoor area.";
+  }else if(edge.to==="Gate"){
+   instruction="Proceed from the outdoor area to the designated exit gate.";
+  }
+
+  html+=`
+  <div class="step">
+   <b>STEP ${index+1}: ${edge.from} → ${edge.to}</b>
+   ${instruction}
+   <small style="display:block;color:#777;margin-top:4px">
+    Segment distance: ${edge.distance} meters
+   </small>
+  </div>`;
+ });
+
+ html+=`
+ <div class="step" style="background:#e2f5e9">
+ <b>FINISH: EXIT GATE</b>
+ Evacuation route completed.
+ </div>`;
+
+ directions.innerHTML=html;
+}
+
+// =================================
+// MAIN CALCULATION
+// =================================
+function calculate(){
+ const room=$("room").value;
+ const students=Math.max(1,Number($("students").value)||1);
+ const hazardMap=getHazards();
+ const result=dijkstra(room,students,hazardMap);
+
+ $("count").textContent=students;
+
+ if(!result){
+  $("distance").textContent="—";
+  $("time").textContent="—";
+  $("cost").textContent="—";
+  $("status").innerHTML="<b style='color:red'>No available evacuation path.</b>";
+  makeDirections(room,null);
+  drawBuilding(room,null,hazardMap);
+  return;
+ }
+
+ const distance=result.path.reduce((sum,e)=>sum+e.distance,0);
+ const time=distance/SPEED;
+
+ $("distance").textContent=distance.toFixed(1)+" m";
+ $("time").textContent=time.toFixed(1)+" sec";
+ $("cost").textContent=result.cost.toFixed(3);
+
+ $("status").innerHTML=`
+ <b style="color:green">Lowest-cost route successfully identified.</b><br>
+ Follow the yellow route shown on the building map.`;
+
+ drawBuilding(room,result,hazardMap);
+ makeDirections(room,result);
+}
+
+// =================================
+// INITIALIZATION
+// =================================
+initializeHazards();
+
+$("room").addEventListener("change",()=>{
+ $("students").value=STUDENTS[$("room").value]||1;
+ calculate();
+});
+
+$("students").addEventListener("change",calculate);
+
+STAIR_EDGES.forEach(edge=>{
+ $(edge).addEventListener("change",calculate);
+});
+
+$("students").value=STUDENTS[$("room").value];
+calculate();
+</script>
+</body>
+</html>
