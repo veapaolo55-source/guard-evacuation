@@ -3,20 +3,20 @@
   "name": "GUARD Evacuation System",
   "short_name": "GUARD",
   "description": "Graph-based Unified Adaptive Routing with Dynamic Optimization for school emergency evacuations.",
-  "start_url": "https://github.io",
+  "start_url": "/guard-evacuation/index.html",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#151515",
   "theme_color": "#FFD600",
   "icons": [
     {
-      "src": "https://github.io",
+      "src": "/guard-evacuation/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://github.io",
+      "src": "/guard-evacuation/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
