@@ -352,7 +352,7 @@ function drawBuilding(room,result,hazardMap){
   routeNodes.add(e.to);
  });
 
- let output=`
+let output=`
  <defs>
  <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
  <path d="M0 0 L0 6 L8 3Z" fill="#FFD600"/>
@@ -383,9 +383,10 @@ function drawBuilding(room,result,hazardMap){
  // Hallway connections between stairwells.
  for(let f=2;f<=4;f++){
   const y=floorY[f]+34;
-  const leftToRight=routeEdges.has(LS${f}|RS${f});
-  const rightToLeft=routeEdges.has(RS${f}|LS${f});
+  const leftToRight=routeEdges.has(`LS${f}|RS${f}`);
+  const rightToLeft=routeEdges.has(`RS${f}|LS${f}`);
   const isRoute=leftToRight||rightToLeft;
+
 
   output+=`
   <path d="M 80 ${floorY[f]+18} L 80 ${y} L 700 ${y} L 700 ${floorY[f]+18}"
@@ -624,6 +625,10 @@ STAIR_EDGES.forEach(edge=>{
 
 $("students").value=STUDENTS[$("room").value];
 calculate();
+</script>
+</body>
+</html>
+
 </script>
 </body>
 </html>
