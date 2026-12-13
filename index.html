@@ -6,7 +6,6 @@
 <title>GUARD | Evacuation System</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#FFD600">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23151515'/><text x='50' y='68' font-family='Arial' font-size='60' font-weight='bold' fill='%23FFD600' text-anchor='middle'>G</text></svg>">
 <style>
 :root {
   --yellow:#FFD600;
@@ -36,7 +35,6 @@ button{width:100%;padding:11px;border:none;border-radius:6px;font-weight:bold;cu
 .secondary{background:var(--black);color:white}
 button:hover{opacity:.88}
 
-/* Multi-Hazard Floor & Stair Controls */
 .quick-grid{display:grid;gap:8px;margin-top:10px}
 .floor-row{background:#f9f9f9;border:2px solid #e0e0e0;border-radius:8px;padding:8px;transition:0.15s}
 .floor-row.active-floor{border-color:var(--yellow);background:#fffdf0}
@@ -98,7 +96,7 @@ svg{width:100%;min-width:650px;display:block}
 <aside class="panel">
 <h2>Multi-Hazard Floor Control</h2>
 <p style="font-size:12px;color:#555;margin-top:-4px">
-Click stairwells (or tap them on the map) to <b>toggle multiple hazards on/off</b>. Click any Floor title to route all classrooms on that floor using their exact section headcounts.
+Click stairwells (or tap them on the map) to <b>toggle multiple hazards on/off</b>. Whenever both stairwells on a floor along the route are clear, evacuees split 50/50 at that floor to reduce congestion.
 </p>
 
 <label>Hazard Type to Place</label>
@@ -195,7 +193,6 @@ const SPEED=0.5;
 const MAX_DISTANCE=131.3;
 const MAX_TIME=MAX_DISTANCE/SPEED;
 
-// Exact student counts per room from section table
 const STUDENTS={
  AL4:46, AM4:50, AR4:51,
  AL3:41, AM3:49, AR3:34,
@@ -235,6 +232,68 @@ function getFloorTotal(f){
  return (STUDENTS["AL"+f]||0) + (STUDENTS["AM"+f]||0) + (STUDENTS["AR"+f]||0);
 }
 
+function bothFloorStairsClear(floor, hazardMap){
+ if(floor <= 1) return false;
+ const leftBlocked = Boolean(hazardMap[`LS${floor}-LS${floor-1}`]);
+ const rightBlocked = Boolean(hazardMap[`RS${floor}-RS${floor-1}`]);
+ return !leftBlocked && !rightBlocked;
+}
+
+function splitRoomCount(count){
+ const leftCount = Math.ceil(count / 2);
+ const rightCount = Math.floor(count / 2);
+ const splits = [];
+ if(leftCount > 0) splits.push({stair:"LS", label:"Left Stairs", students:leftCount});
+ if(rightCount > 0) splits.push({stair:"RS", label:"Right Stairs", students:rightCount});
+ return splits;
+}
+
+function findHighestSplitFloor(startFloor, hazardMap){
+ for(let f = startFloor; f >= 2; f--){
+  if(bothFloorStairsClear(f, hazardMap)) return f;
+ }
+ return null;
+}
+
+function buildRoomRoutes(room, count, hazardMap){
+ const startFloor = Number(room.slice(-1));
+ const color = ROUTE_COLORS[room.slice(0,2)] || "#FFD600";
+ const splitFloor = count > 1 ? findHighestSplitFloor(startFloor, hazardMap) : null;
+
+ if(splitFloor !== null){
+  const forcedStairByFloor = {};
+  const splitRoutes = [];
+  splitRoomCount(count).forEach(part=>{
+   forcedStairByFloor[splitFloor] = part.stair;
+   const res = dijkstra(room, part.students, hazardMap, {[splitFloor]: part.stair});
+   if(res){
+    splitRoutes.push({
+     room,
+     students: part.students,
+     totalRoomStudents: count,
+     splitStair: part.label,
+     splitFloor,
+     color,
+     result: res
+    });
+   }
+  });
+  if(splitRoutes.length > 0) return splitRoutes;
+ }
+
+ const single = dijkstra(room, count, hazardMap, {});
+ if(!single) return [];
+ return [{
+  room,
+  students: count,
+  totalRoomStudents: count,
+  splitStair: null,
+  splitFloor: null,
+  color,
+  result: single
+ }];
+}
+
 function initializeQuickControls(){
  const grid = $("quickGrid");
  [4,3,2,1].forEach(f=>{
@@ -251,10 +310,10 @@ function initializeQuickControls(){
     </div>
     <div class="stair-btn-pair">
      <button class="stair-btn" id="qbtn-${f}-LS" onclick="toggleFloorStairHazard(${f}, 'LS')">
-      &#9888; Left Stairs (LS${f})
+      ⚠ Left Stairs (LS${f})
      </button>
      <button class="stair-btn" id="qbtn-${f}-RS" onclick="toggleFloorStairHazard(${f}, 'RS')">
-      &#9888; Right Stairs (RS${f})
+      ⚠ Right Stairs (RS${f})
      </button>
     </div>
    `;
@@ -381,20 +440,15 @@ function runFloorCalculation(floor){
  rooms.forEach(room=>{
   const count = STUDENTS[room] || 0;
   totalStudents += count;
-  const res = dijkstra(room, count, hazardMap);
-  if(res){
-   const dist = res.path.reduce((s,e)=>s+e.distance,0);
+  const routes = buildRoomRoutes(room, count, hazardMap);
+  routes.forEach(item=>{
+   const dist = item.result.path.reduce((s,e)=>s+e.distance,0);
    const time = dist / SPEED;
    if(dist > maxDist) maxDist = dist;
    if(time > maxTime) maxTime = time;
-   totalCost += res.cost;
-   routeResults.push({
-    room,
-    students: count,
-    color: ROUTE_COLORS[room.slice(0,2)],
-    result: res
-   });
-  }
+   totalCost += item.result.cost;
+   routeResults.push(item);
+  });
  });
 
  $("students").value = totalStudents;
@@ -408,6 +462,7 @@ function runFloorCalculation(floor){
  const activeHazardKeys = Object.keys(hazardMap);
  const hazardSummary = formatHazardSummary(hazardMap);
  const roomNamesList = rooms.map(r => `${roomLabel(r)}: ${STUDENTS[r]}`).join(", ");
+ const splitFloor = findHighestSplitFloor(floor, hazardMap);
 
  if(routeResults.length === 0){
   $("distance").textContent="—";
@@ -415,7 +470,7 @@ function runFloorCalculation(floor){
   $("cost").textContent="—";
   statusBox.className = "status alert-hazard";
   statusBox.innerHTML = `
-   <b>&#128680; CRITICAL: NO AVAILABLE EVACUATION PATH FOR FLOOR ${floor}!</b><br>
+   <b>🚨 CRITICAL: NO AVAILABLE EVACUATION PATH FOR FLOOR ${floor}!</b><br>
    All stairways leading down from Floor ${floor} are blocked by hazards:<br>
    <small>${hazardSummary}</small>
   `;
@@ -432,16 +487,22 @@ function runFloorCalculation(floor){
   const label = activeHazardKeys.length === 1
    ? "1 ACTIVE HAZARD DETECTED"
    : `${activeHazardKeys.length} ACTIVE HAZARDS DETECTED`;
+  const splitNote = splitFloor !== null
+   ? `<br>Both Floor ${splitFloor} stairs are clear &mdash; splitting each room 50/50 at Floor ${splitFloor} between Left and Right Stairs.`
+   : "";
   statusBox.className = "status alert-hazard";
   statusBox.innerHTML = `
-   <b>&#9888; ${label}:</b> ${hazardSummary}<br>
-   Evacuating <b>${totalStudents} students</b> from <b>Floor ${floor}</b> (${roomNamesList}) along safe open stairways.
+   <b>⚠ ${label}:</b> ${hazardSummary}<br>
+   Evacuating <b>${totalStudents} students</b> from <b>Floor ${floor}</b> (${roomNamesList}) along safe open stairways.${splitNote}
   `;
  } else {
+  const splitNote = splitFloor !== null
+   ? ` Splitting each classroom 50/50 at Floor ${splitFloor} across Left and Right Stairs to reduce congestion.`
+   : "";
   statusBox.className = "status";
   statusBox.innerHTML = `
-   <b style="color:green">&#10003; Floor ${floor} Active (${totalStudents} Students) &mdash; All Stairways Clear</b><br>
-   Routing ${roomNamesList}.
+   <b style="color:green">✓ Floor ${floor} Active (${totalStudents} Students) &mdash; All Stairways Clear</b><br>
+   Routing ${roomNamesList}.${splitNote}
   `;
  }
 
@@ -457,7 +518,7 @@ function edgeCost(distance,students,stair=false){
  return ALPHA*d+BETA*t+GAMMA*congestion;
 }
 
-function createGraph(room,students,hazardMap){
+function createGraph(room,students,hazardMap,forcedStairByFloor={}){
  const floor=Number(room.slice(-1));
  const edges=[];
 
@@ -470,8 +531,11 @@ function createGraph(room,students,hazardMap){
   else if(prefix==="AM") options=[["RS",12.5],["LS",12.6]];
   else options=[["RS",3.5],["LS",26.4]];
 
+  const startForced = forcedStairByFloor[floor] || null;
   options.forEach(([stair,distance])=>{
-   edges.push({from:room,to:stair+floor,distance,stair:false});
+   if(!startForced || stair===startForced){
+    edges.push({from:room,to:stair+floor,distance,stair:false});
+   }
   });
 
   for(let f=2;f<=floor;f++){
@@ -481,6 +545,8 @@ function createGraph(room,students,hazardMap){
 
   ["LS","RS"].forEach(stair=>{
    for(let f=floor;f>1;f--){
+    const forcedHere = forcedStairByFloor[f] || null;
+    if(forcedHere && stair !== forcedHere) continue;
     const key=`${stair}${f}-${stair}${f-1}`;
     if(!hazardMap[key]){
      edges.push({from:`${stair}${f}`,to:`${stair}${f-1}`,distance:8,stair:true});
@@ -496,8 +562,8 @@ function createGraph(room,students,hazardMap){
  return edges;
 }
 
-function dijkstra(room,students,hazardMap){
- const edges=createGraph(room,students,hazardMap);
+function dijkstra(room,students,hazardMap,forcedStairByFloor={}){
+ const edges=createGraph(room,students,hazardMap,forcedStairByFloor);
  const adjacency=new Map();
  const addNode=node=>{if(!adjacency.has(node))adjacency.set(node,[]);};
 
@@ -624,20 +690,21 @@ function drawBuilding(selectedRooms, routeList, hazardMap){
  output+=drawLine("OB","Gate","normal-line","#aaa",false,0);
 
  routeList.forEach((item, idx)=>{
-  const offset = (idx - 1) * 4;
+  const offset = (idx - 1) * 3;
   item.result.path.forEach(edge=>{
    if((edge.from.startsWith("LS") && edge.to.startsWith("RS")) ||
       (edge.from.startsWith("RS") && edge.to.startsWith("LS"))){
     const f = Number(edge.from.slice(-1));
     const y = floorY[f] + 34 + offset;
-    output+=`<path d="M 80 ${floorY[f]+18} L 80 ${y} L 700 ${y} L 700 ${floorY[f]+18}" class="route-line" style="stroke:${item.color}" marker-end="url(#arrow)"/>`;
+    const xStart = edge.from.startsWith("LS") ? 80 : 700;
+    const xEnd = edge.to.startsWith("LS") ? 80 : 700;
+    output+=`<path d="M ${xStart} ${floorY[f]+18} L ${xStart} ${y} L ${xEnd} ${y} L ${xEnd} ${floorY[f]+18}" class="route-line" style="stroke:${item.color}" marker-end="url(#arrow)"/>`;
    } else {
     output+=drawLine(edge.from, edge.to, "route-line", item.color, true, offset);
    }
   });
  });
 
- // Classrooms with Section Names & Exact Counts
  for(let f=1;f<=4;f++){
   ["AL","AM","AR"].forEach(prefix=>{
    const name=prefix+f;
@@ -656,7 +723,6 @@ function drawBuilding(selectedRooms, routeList, hazardMap){
   });
  }
 
- // Clickable Stairwells
  ["LS","RS"].forEach(stair=>{
   for(let f=1;f<=4;f++){
    const name=stair+f;
@@ -674,7 +740,6 @@ function drawBuilding(selectedRooms, routeList, hazardMap){
   }
  });
 
- // Outdoor area & exit gate
  ["OB","Gate"].forEach(name=>{
   const [x,y]=positions[name];
   output+=`
@@ -723,9 +788,10 @@ function makeMultiDirections(routeList){
   const labeledSteps = [roomLabel(item.room), ...item.result.path.map(e=>e.to)].join(" &rarr; ");
   const dist = item.result.path.reduce((s,e)=>s+e.distance,0);
   const time = dist / SPEED;
+  const splitTag = item.splitStair ? ` (Floor ${item.splitFloor} &rarr; ${item.splitStair})` : "";
   html+=`
   <div class="step" style="border-left-color:${item.color}">
-   <b>${roomLabel(item.room)} &mdash; ${item.students} students | ${dist.toFixed(1)} m (${time.toFixed(1)} sec)</b>
+   <b>${roomLabel(item.room)}${splitTag} &mdash; ${item.students} students | ${dist.toFixed(1)} m (${time.toFixed(1)} sec)</b>
    <div style="margin-top:4px;font-size:14px">${labeledSteps}</div>
   </div>`;
  });
@@ -738,6 +804,7 @@ function calculateSingle(){
 
  const room=$("room").value;
  const students=Math.max(0,Number($("students").value)||0);
+ const floor=Number(room.slice(-1));
  const hazardMap=getHazards();
  const statusBox = $("status");
 
@@ -758,59 +825,59 @@ function calculateSingle(){
   return;
  }
 
- const result=dijkstra(room,students,hazardMap);
+ const routeList = buildRoomRoutes(room, students, hazardMap);
  const hazardSummary = formatHazardSummary(hazardMap);
 
- if(!result){
+ if(routeList.length === 0){
   $("distance").textContent="—";
   $("time").textContent="—";
   $("cost").textContent="—";
   statusBox.className="status alert-hazard";
-  statusBox.innerHTML=`<b>&#128680; No available evacuation path for ${roomLabel(room)}.</b><br><small>${hazardSummary}</small>`;
+  statusBox.innerHTML=`
+   <b>🚨 NO AVAILABLE EVACUATION PATH FOR ${roomLabel(room)}!</b><br>
+   <small>${hazardSummary || "All stairway exits are currently blocked."}</small>
+  `;
   $("directions").innerHTML="";
   drawBuilding([room],[],hazardMap);
   return;
  }
 
- const distance=result.path.reduce((sum,e)=>sum+e.distance,0);
- const time=distance/SPEED;
+ const maxDist = Math.max(...routeList.map(r=>r.result.path.reduce((s,e)=>s+e.distance,0)));
+ const maxTime = maxDist / SPEED;
+ const totalCost = routeList.reduce((s,r)=>s+r.result.cost,0);
+ const splitNote = routeList.length > 1
+  ? ` Split at Floor ${routeList[0].splitFloor} into ${routeList.map(r=>`${r.students} via ${r.splitStair}`).join(" and ")} to reduce congestion.`
+  : "";
 
- $("distance").textContent=distance.toFixed(1)+" m";
- $("time").textContent=time.toFixed(1)+" sec";
- $("cost").textContent=result.cost.toFixed(3);
+ $("distance").textContent = maxDist.toFixed(1) + " m";
+ $("time").textContent = maxTime.toFixed(1) + " sec";
+ $("cost").textContent = totalCost.toFixed(3);
 
- statusBox.className = Object.keys(hazardMap).length > 0 ? "status alert-hazard" : "status";
- statusBox.innerHTML=`<b style="color:${Object.keys(hazardMap).length > 0 ? '#7a0b0b' : 'green'}">&#10003; Single Room Route Calculated: ${roomLabel(room)} (${students} students)</b>`;
+ if(hazardSummary){
+  statusBox.className="status alert-hazard";
+  statusBox.innerHTML=`
+   <b>⚠ Active Hazard(s):</b> ${hazardSummary}<br>
+   Showing safest open route for <b>${roomLabel(room)}</b> (${students} students).${splitNote}
+  `;
+ } else {
+  statusBox.className="status";
+  statusBox.innerHTML=`
+   <b style="color:green">✓ All Stairways Clear</b> &mdash; Floor ${floor} routing for <b>${roomLabel(room)}</b> (${students} students).${splitNote}
+  `;
+ }
 
- const routeObj = [{room, students, color: "#FFD600", result}];
- drawBuilding([room], routeObj, hazardMap);
- makeMultiDirections(routeObj);
+ drawBuilding([room], routeList, hazardMap);
+ makeMultiDirections(routeList);
 }
 
 initializeQuickControls();
 initializeHazards();
-
-$("room").addEventListener("change",()=>{
- $("students").value=STUDENTS[$("room").value]??0;
- calculateSingle();
-});
-
-$("students").addEventListener("change",()=>{
- if(!activeFloor) calculateSingle();
-});
-
-STAIR_EDGES.forEach(edge=>{
- $(edge).addEventListener("change",()=>{
-  syncQuickButtonsWithHazards();
-  if(activeFloor) runFloorCalculation(activeFloor);
-  else calculateSingle();
- });
-});
-
-toggleFloorStairHazard(2, "LS");
+selectFloorOnly(activeFloor);
 
 if("serviceWorker" in navigator){
- navigator.serviceWorker.register("./sw.js");
+ window.addEventListener("load", ()=>{
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+ });
 }
 </script>
 </body>
